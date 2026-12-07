@@ -1,0 +1,1191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Web Audio 合成器 · 频谱可视化</title>
+<style>
+/* ========== 基础主题 ========== */
+:root {
+  --accent-hue: 250;
+  --bg: #060a14;
+  --panel: #0b1222;
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #e9eefb;
+  --muted: #8797b5;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+.app {
+  height: 100vh;
+  display: grid;
+  grid-template-rows: 52vh 48vh;
+}
+
+/* ========== 上半：频谱 / 波形 ========== */
+.visual {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 105%, hsla(var(--accent-hue), 80%, 45%, 0.16), transparent 62%),
+    linear-gradient(180deg, #070c19 0%, #050912 100%);
+  border-bottom: 1px solid var(--line);
+}
+
+#scope {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hint {
+  position: absolute;
+  left: 18px;
+  top: 14px;
+  max-width: calc(100% - 180px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.status {
+  position: absolute;
+  right: 18px;
+  top: 12px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(8, 14, 28, 0.7);
+  pointer-events: none;
+}
+
+.status.on {
+  color: hsl(var(--accent-hue) 95% 76%);
+  border-color: hsla(var(--accent-hue), 90%, 65%, 0.45);
+  box-shadow: 0 0 18px hsla(var(--accent-hue), 90%, 55%, 0.18);
+}
+
+.visual-caption {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.visual-caption strong {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: hsla(var(--accent-hue), 90%, 75%, 0.9);
+}
+
+.visual-caption span {
+  font-size: 11px;
+  color: rgba(135, 151, 181, 0.7);
+}
+
+/* ========== 下半：控制区 + 键盘 ========== */
+.panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 11px 18px 16px;
+  background: linear-gradient(180deg, #0d1527 0%, #080d19 100%);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.group-label {
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+.segmented {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.segmented button,
+.oct-btn {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 9px;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.segmented button + button { border-left: 1px solid var(--line); }
+
+.segmented button:hover,
+.oct-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+
+.segmented button.active {
+  color: #fff;
+  background: hsla(var(--accent-hue), 88%, 58%, 0.24);
+  box-shadow: inset 0 0 14px hsla(var(--accent-hue), 90%, 60%, 0.16);
+}
+
+.oct-btn {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.oct-btn:disabled { opacity: 0.3; cursor: default; }
+
+.oct-label {
+  min-width: 28px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: hsl(var(--accent-hue) 95% 76%);
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.slider input[type="range"],
+.bar-slider {
+  width: 62px;
+  height: 3px;
+  accent-color: hsl(var(--accent-hue) 90% 66%);
+  cursor: pointer;
+}
+
+.slider output {
+  min-width: 34px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toggle .track {
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  position: relative;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+.toggle .thumb {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #93a2bd;
+  transition: transform 0.18s, background 0.18s;
+}
+
+.toggle input:checked + .track {
+  background: hsla(var(--accent-hue), 85%, 58%, 0.3);
+  border-color: hsla(var(--accent-hue), 85%, 65%, 0.55);
+}
+
+.toggle input:checked + .track .thumb {
+  transform: translateX(14px);
+  background: hsl(var(--accent-hue) 95% 78%);
+}
+
+.demo-btn {
+  margin-left: auto;
+  appearance: none;
+  border: 1px solid hsla(var(--accent-hue), 88%, 62%, 0.5);
+  border-radius: 7px;
+  padding: 6px 14px;
+  cursor: pointer;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  background: hsla(var(--accent-hue), 85%, 55%, 0.18);
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.demo-btn:hover { background: hsla(var(--accent-hue), 85%, 55%, 0.32); }
+.demo-btn.playing {
+  background: hsla(4, 85%, 58%, 0.24);
+  border-color: hsla(4, 85%, 62%, 0.6);
+}
+
+.demo-alt {
+  margin-left: 0;
+  border-color: hsla(190, 88%, 62%, 0.5);
+  background: hsla(190, 85%, 55%, 0.16);
+}
+
+.demo-alt:hover { background: hsla(190, 85%, 55%, 0.3); }
+
+/* ========== 钢琴键盘 ========== */
+.keyboard-wrap {
+  flex: 1;
+  min-height: 0;
+  margin-top: 11px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.keyboard {
+  position: relative;
+  height: 100%;
+  min-width: 920px;
+  user-select: none;
+  touch-action: none;
+}
+
+.key {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-bottom: 12px;
+  cursor: pointer;
+  transition: filter 0.08s, box-shadow 0.08s, transform 0.06s, background 0.12s;
+}
+
+.key .note {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.key .kb {
+  min-width: 18px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 0.62;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+}
+
+.key.white {
+  z-index: 1;
+  height: 100%;
+  color: #1b2434;
+  border: 1px solid #8e9bb0;
+  border-radius: 0 0 9px 9px;
+  background: linear-gradient(180deg, #f7f9ff 0%, #dce3ef 88%, #c4cede 100%);
+  box-shadow: inset 0 -10px 18px rgba(25, 35, 55, 0.12);
+}
+
+.key.white + .key.white { border-left: 0; }
+
+.key.black {
+  z-index: 3;
+  height: 62%;
+  width: 4.4%;
+  color: #e6edff;
+  border: 1px solid #000;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(180deg, #2b3347 0%, #111827 72%, #070b14 100%);
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.55), inset 0 -6px 10px rgba(255, 255, 255, 0.05);
+  padding-bottom: 9px;
+}
+
+.key.white.active {
+  transform: translateY(2px);
+  background: linear-gradient(180deg, #ffffff 0%, hsla(var(--key-hue), 90%, 82%, 1) 70%, hsla(var(--key-hue), 88%, 68%, 1) 100%);
+  box-shadow: 0 0 26px hsla(var(--key-hue), 92%, 60%, 0.65), inset 0 -6px 12px rgba(0, 0, 0, 0.1);
+}
+
+.key.black.active {
+  transform: translateY(2px);
+  background: linear-gradient(180deg, hsla(var(--key-hue), 70%, 42%, 1) 0%, hsla(var(--key-hue), 85%, 30%, 1) 100%);
+  box-shadow: 0 0 26px hsla(var(--key-hue), 95%, 62%, 0.85), inset 0 -5px 10px rgba(255, 255, 255, 0.1);
+}
+
+.key.disabled {
+  opacity: 0.24;
+  filter: grayscale(0.7);
+  cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+  .hint { max-width: calc(100% - 110px); font-size: 11px; }
+  .demo-btn { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 上半屏：所有图形均来自 AnalyserNode 的真实数据 -->
+  <section class="visual" id="visual">
+    <canvas id="scope"></canvas>
+    <div class="hint">首次点击琴键或按下电脑按键激活音频 · 鼠标 / 键盘多音演奏 · 空格播放 / 停止示范</div>
+    <div class="status" id="status">音频未激活</div>
+    <div class="visual-caption"><strong>SPECTRUM / WAVEFORM</strong><span>AnalyserNode 实时频域 · 时域数据</span></div>
+  </section>
+
+  <!-- 下半屏：控制区 + 两个八度键盘 -->
+  <section class="panel">
+    <div class="controls">
+      <div class="control-group">
+        <span class="group-label">波形</span>
+        <div class="segmented" id="waveGroup">
+          <button type="button" data-wave="sine" class="active">正弦</button>
+          <button type="button" data-wave="square">方波</button>
+          <button type="button" data-wave="sawtooth">锯齿</button>
+          <button type="button" data-wave="triangle">三角</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="group-label">ADSR</span>
+        <label class="slider">A<input id="attack" type="range" min="0.005" max="2" step="0.005" value="0.02"><output id="attackVal">0.02s</output></label>
+        <label class="slider">D<input id="decay" type="range" min="0.01" max="2" step="0.01" value="0.18"><output id="decayVal">0.18s</output></label>
+        <label class="slider">S<input id="sustain" type="range" min="0" max="1" step="0.01" value="0.65"><output id="sustainVal">65%</output></label>
+        <label class="slider">R<input id="release" type="range" min="0.02" max="3" step="0.01" value="0.35"><output id="releaseVal">0.35s</output></label>
+      </div>
+
+      <label class="toggle">
+        <input type="checkbox" id="reverbToggle" checked>
+        <span class="track"><span class="thumb"></span></span>
+        <span>混响</span>
+      </label>
+
+      <label class="toggle">
+        <input type="checkbox" id="scaleToggle">
+        <span class="track"><span class="thumb"></span></span>
+        <span>C 大调约束</span>
+      </label>
+
+      <div class="control-group">
+        <span class="group-label">音量</span>
+        <input class="bar-slider" id="volume" type="range" min="0" max="1" step="0.01" value="0.55">
+        <output id="volumeVal" style="font-size:10px;min-width:30px">55%</output>
+      </div>
+
+      <div class="control-group">
+        <span class="group-label">八度</span>
+        <button type="button" class="oct-btn" id="octDown" aria-label="降低八度">−</button>
+        <span class="oct-label" id="octLabel">C4</span>
+        <button type="button" class="oct-btn" id="octUp" aria-label="升高八度">+</button>
+      </div>
+
+      <button type="button" class="demo-btn" id="demoBtn">播放示范</button>
+      <button type="button" class="demo-btn demo-alt" id="demo2Btn">示范 2</button>
+    </div>
+
+    <div class="keyboard-wrap">
+      <div class="keyboard" id="keyboard"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================
+   * 1. 常量与状态
+   * ========================================================= */
+  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const WHITE_PCS = new Set([0, 2, 4, 5, 7, 9, 11]);
+  const MAJOR_PCS = new Set([0, 2, 4, 5, 7, 9, 11]); // C 大调音级
+
+  // 电脑键盘映射：下排 Z–M 为低八度，上排 Q–U 为高八度。
+  const KEY_MAP = [
+    'z', 's', 'x', 'd', 'c', 'v', 'g', 'b', 'h', 'n', 'j', 'm',
+    'q', '2', 'w', '3', 'e', 'r', '5', 't', '6', 'y', '7', 'u'
+  ];
+
+  // 示范旋律：相对 C 的半音偏移 + 拍长（全部落在 C 大调内）。
+  const DEMO = [
+    [0, .32], [4, .32], [7, .32], [12, .64],
+    [11, .26], [9, .26], [7, .26], [4, .58],
+    [5, .32], [9, .32], [12, .32], [16, .64],
+    [14, .26], [12, .26], [9, .26], [7, .86],
+    [0, .32], [4, .32], [7, .32], [12, .32],
+    [14, .32], [12, .32], [9, .32], [7, .64],
+    [4, .32], [7, .32], [4, .26], [0, .95]
+  ];
+
+  // 示范 2：更跳跃的琶音 + 旋律，同样全部落在 C 大调内。
+  const DEMO2 = [
+    [0, .25], [7, .25], [12, .25], [16, .25],
+    [14, .25], [12, .25], [7, .25], [4, .50],
+    [2, .25], [7, .25], [11, .25], [14, .25],
+    [12, .50], [9, .50],
+    [5, .25], [9, .25], [12, .25], [17, .25],
+    [16, .25], [14, .25], [12, .25], [9, .25],
+    [7, .25], [11, .25], [14, .25], [19, .25],
+    [16, .50], [12, .50],
+    [4, .25], [7, .25], [12, .25], [16, .25],
+    [19, .25], [16, .25], [14, .25], [12, .25],
+    [11, .25], [9, .25], [7, .25], [4, .25],
+    [2, .50], [0, .75]
+  ];
+
+  const state = {
+    ctx: null,
+    analyser: null,
+    masterGain: null,
+    dryGain: null,
+    wetGain: null,
+    convolver: null,
+    compressor: null,
+    freqData: null,
+    timeData: null,
+
+    wave: 'sine',
+    attack: 0.02,
+    decay: 0.18,
+    sustain: 0.65,
+    release: 0.35,
+    volume: 0.55,
+    reverb: true,
+    scaleLock: false,
+
+    octave: 0,
+    baseMidi: 60,
+
+    voices: new Map(),   // holder -> voice
+    holders: new Map(),  // midi  -> Set<holder>
+    keyEls: new Map(),   // midi  -> DOM
+
+    activeHue: 250,
+    halos: [],
+
+    demoRunning: false,
+    activeDemoBtn: null,
+    demoTimers: [],
+    demoVoices: new Set()
+  };
+
+  const els = {
+    scope: document.getElementById('scope'),
+    visual: document.getElementById('visual'),
+    status: document.getElementById('status'),
+    keyboard: document.getElementById('keyboard'),
+    waveGroup: document.getElementById('waveGroup'),
+    attack: document.getElementById('attack'),
+    decay: document.getElementById('decay'),
+    sustain: document.getElementById('sustain'),
+    release: document.getElementById('release'),
+    attackVal: document.getElementById('attackVal'),
+    decayVal: document.getElementById('decayVal'),
+    sustainVal: document.getElementById('sustainVal'),
+    releaseVal: document.getElementById('releaseVal'),
+    volume: document.getElementById('volume'),
+    volumeVal: document.getElementById('volumeVal'),
+    reverbToggle: document.getElementById('reverbToggle'),
+    scaleToggle: document.getElementById('scaleToggle'),
+    octDown: document.getElementById('octDown'),
+    octUp: document.getElementById('octUp'),
+    octLabel: document.getElementById('octLabel'),
+    demoBtn: document.getElementById('demoBtn'),
+    demo2Btn: document.getElementById('demo2Btn')
+  };
+
+  const view = { c: els.scope.getContext('2d'), w: 0, h: 0, dpr: 1 };
+
+  /* =========================================================
+   * 2. 工具函数
+   * ========================================================= */
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const pcOf = midi => ((midi % 12) + 12) % 12;
+  const noteName = midi => NOTE_NAMES[pcOf(midi)] + (Math.floor(midi / 12) - 1);
+
+  // 音高越高，色相越高：低音偏青蓝，高音偏紫粉。
+  const hueForMidi = midi => (188 + (midi - 48) * 4.6) % 360;
+
+  function setAccent(hue) {
+    state.activeHue = hue;
+    document.documentElement.style.setProperty('--accent-hue', hue.toFixed(1));
+  }
+
+  function updateStatus(text, on) {
+    els.status.textContent = text;
+    els.status.classList.toggle('on', !!on);
+  }
+
+  /* =========================================================
+   * 3. 音频引擎：AudioContext 仅在首次用户交互后创建
+   * ========================================================= */
+  function makeImpulseResponse(ctx, seconds = 2.2, decay = 2.7) {
+    // 固定种子伪随机只用于生成混响脉冲响应，与频谱 / 波形动画无关。
+    let seed = 1234567;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const len = Math.floor(ctx.sampleRate * seconds);
+    const buffer = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        data[i] = (rand() * 2 - 1) * Math.pow(1 - t, decay);
+      }
+    }
+    return buffer;
+  }
+
+  function ensureAudio() {
+    if (state.ctx) {
+      if (state.ctx.state === 'suspended') {
+        state.ctx.resume().then(() => updateStatus('音频已激活', true)).catch(() => {});
+      }
+      return;
+    }
+
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) {
+      updateStatus('浏览器不支持 Web Audio', false);
+      return;
+    }
+
+    const ctx = new AC();
+    state.ctx = ctx;
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.76;
+    state.analyser = analyser;
+    state.freqData = new Uint8Array(analyser.frequencyBinCount);
+    state.timeData = new Uint8Array(analyser.fftSize);
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -18;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.18;
+    state.compressor = compressor;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = state.volume;
+    state.masterGain = masterGain;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.92;
+    state.dryGain = dryGain;
+
+    const convolver = ctx.createConvolver();
+    convolver.buffer = makeImpulseResponse(ctx);
+    state.convolver = convolver;
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.value = state.reverb ? 0.42 : 0;
+    state.wetGain = wetGain;
+
+    // 每个音符同时送入干声与混响支路；湿声增益为 0 时仍保持路由稳定。
+    dryGain.connect(compressor);
+    convolver.connect(wetGain);
+    wetGain.connect(compressor);
+    compressor.connect(masterGain);
+    masterGain.connect(analyser);
+    analyser.connect(ctx.destination);
+
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    updateStatus('音频已激活', true);
+  }
+
+  function envelopeValue(v, now) {
+    const t = Math.max(0, now - v.startTime);
+    if (t < v.attack) return v.peak * (t / v.attack);
+    const sustainLevel = v.peak * v.sustain;
+    if (t < v.attack + v.decay) {
+      return v.peak + (sustainLevel - v.peak) * ((t - v.attack) / v.decay);
+    }
+    return sustainLevel;
+  }
+
+  function createVoice(midi, holder) {
+    const ctx = state.ctx;
+    const now = ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+    const osc = ctx.createOscillator();
+    osc.type = state.wave;
+    osc.frequency.setValueAtTime(freq, now);
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+
+    osc.connect(gain);
+    gain.connect(state.dryGain);
+    gain.connect(state.convolver);
+
+    const v = {
+      holder,
+      midi,
+      osc,
+      gain,
+      startTime: now,
+      peak: 0.22,
+      attack: state.attack,
+      decay: state.decay,
+      sustain: state.sustain,
+      released: false
+    };
+
+    // ADSR 起音：始终从极小值线性爬升，避免直接从 0 跳变产生爆音。
+    const g = gain.gain;
+    g.setValueAtTime(0.0001, now);
+    g.linearRampToValueAtTime(v.peak, now + v.attack);
+    g.linearRampToValueAtTime(Math.max(0.0001, v.peak * v.sustain), now + v.attack + v.decay);
+
+    osc.start(now);
+    return v;
+  }
+
+  function releaseVoice(v) {
+    if (!v || v.released || !state.ctx) return;
+    v.released = true;
+
+    const ctx = state.ctx;
+    const now = ctx.currentTime;
+    const current = Math.max(0.0001, envelopeValue(v, now));
+
+    // 先按住当前包络值，再线性落到 0.0001；尾部留 50ms 给节点安全停止。
+    const g = v.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(current, now);
+    g.linearRampToValueAtTime(0.0001, now + state.release);
+
+    v.osc.stop(now + state.release + 0.05);
+    v.osc.onended = () => {
+      try { v.osc.disconnect(); v.gain.disconnect(); } catch (_) { /* 已断开 */ }
+    };
+  }
+
+  /* =========================================================
+   * 4. 发声 / 停声与按键状态
+   * ========================================================= */
+  function noteOn(midi, holder) {
+    if (state.scaleLock && !MAJOR_PCS.has(pcOf(midi))) return false;
+    if (state.voices.has(holder)) return false;
+    if (!state.ctx) return false;
+
+    const voice = createVoice(midi, holder);
+    state.voices.set(holder, voice);
+
+    if (!state.holders.has(midi)) state.holders.set(midi, new Set());
+    state.holders.get(midi).add(holder);
+    updateKeyState(midi);
+
+    setAccent(hueForMidi(midi));
+    triggerHalo(midi);
+    return true;
+  }
+
+  function noteOff(holder) {
+    const voice = state.voices.get(holder);
+    if (!voice) return;
+
+    releaseVoice(voice);
+    state.voices.delete(holder);
+
+    const set = state.holders.get(voice.midi);
+    if (set) {
+      set.delete(holder);
+      if (!set.size) state.holders.delete(voice.midi);
+    }
+    updateKeyState(voice.midi);
+  }
+
+  function releaseAll() {
+    [...state.voices.keys()].forEach(noteOff);
+  }
+
+  function updateKeyState(midi) {
+    const el = state.keyEls.get(midi);
+    if (!el) return;
+    const set = state.holders.get(midi);
+    el.classList.toggle('active', !!set && set.size > 0);
+  }
+
+  /* =========================================================
+   * 5. 键盘构建（14 白键 + 10 黑键 = 两个八度）
+   * ========================================================= */
+  function buildKeyboard() {
+    els.keyboard.innerHTML = '';
+    state.keyEls.clear();
+
+    const WHITE_W = 100 / 14;
+    const BLACK_W = 4.4;
+
+    // 白键
+    let whiteIdx = 0;
+    for (let i = 0; i < 24; i++) {
+      const midi = state.baseMidi + i;
+      if (!WHITE_PCS.has(pcOf(midi))) continue;
+
+      const el = document.createElement('div');
+      el.className = 'key white';
+      el.style.left = `${whiteIdx * WHITE_W}%`;
+      el.style.width = `${WHITE_W}%`;
+      el.style.setProperty('--key-hue', hueForMidi(midi).toFixed(1));
+      el.title = `${noteName(midi)} · 按键 ${KEY_MAP[i].toUpperCase()}`;
+      el.innerHTML = `<span class="note">${noteName(midi)}</span><span class="kb">${KEY_MAP[i].toUpperCase()}</span>`;
+      bindPointer(el, midi);
+      els.keyboard.appendChild(el);
+      state.keyEls.set(midi, el);
+      whiteIdx++;
+    }
+
+    // 黑键：定位在它左侧白键与右侧白键的交界处。
+    for (let i = 0; i < 24; i++) {
+      const midi = state.baseMidi + i;
+      if (WHITE_PCS.has(pcOf(midi))) continue;
+
+      let whiteBefore = 0;
+      for (let j = 0; j < i; j++) {
+        if (WHITE_PCS.has(pcOf(state.baseMidi + j))) whiteBefore++;
+      }
+
+      const el = document.createElement('div');
+      el.className = 'key black';
+      el.style.left = `calc(${whiteBefore * WHITE_W}% - ${BLACK_W / 2}%)`;
+      el.style.width = `${BLACK_W}%`;
+      el.style.setProperty('--key-hue', hueForMidi(midi).toFixed(1));
+      el.title = `${noteName(midi)} · 按键 ${KEY_MAP[i].toUpperCase()}`;
+      el.innerHTML = `<span class="note">${noteName(midi)}</span><span class="kb">${KEY_MAP[i].toUpperCase()}</span>`;
+      bindPointer(el, midi);
+      els.keyboard.appendChild(el);
+      state.keyEls.set(midi, el);
+    }
+
+    applyScaleVisual();
+  }
+
+  function bindPointer(el, midi) {
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      ensureAudio(); // 首次点击在此创建 AudioContext
+      const holder = `ptr:${e.pointerId}`;
+      if (noteOn(midi, holder)) {
+        try { el.setPointerCapture(e.pointerId); } catch (_) { /* 某些浏览器不支持 */ }
+      }
+    });
+
+    const stop = e => noteOff(`ptr:${e.pointerId}`);
+    el.addEventListener('pointerup', stop);
+    el.addEventListener('pointercancel', stop);
+  }
+
+  function applyScaleVisual() {
+    for (const [midi, el] of state.keyEls) {
+      el.classList.toggle('disabled', state.scaleLock && !MAJOR_PCS.has(pcOf(midi)));
+    }
+  }
+
+  /* =========================================================
+   * 6. 可视化：频谱柱 + 波形粒子，全部取自 AnalyserNode
+   * ========================================================= */
+  const PARTICLES = Array.from({ length: 54 }, (_, i) => ({
+    phase: (i * 0.61803398875) % 1, // 黄金比例分布，确定性，不使用随机动画
+    size: 1.2 + (i % 3) * 0.55
+  }));
+
+  function triggerHalo(midi) {
+    state.halos.push({
+      xRatio: clamp((midi - state.baseMidi + 0.5) / 24, 0, 1),
+      hue: hueForMidi(midi),
+      born: performance.now()
+    });
+    if (state.halos.length > 40) state.halos.shift();
+  }
+
+  function resizeCanvas() {
+    const rect = els.visual.getBoundingClientRect();
+    view.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    view.w = rect.width;
+    view.h = rect.height;
+    els.scope.width = Math.round(rect.width * view.dpr);
+    els.scope.height = Math.round(rect.height * view.dpr);
+    view.c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  }
+
+  function drawGrid(c, w, h) {
+    c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.045)';
+    c.lineWidth = 1;
+    for (let i = 1; i < 12; i++) {
+      const x = (w / 12) * i;
+      c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke();
+    }
+    for (let i = 1; i < 6; i++) {
+      const y = (h / 6) * i;
+      c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke();
+    }
+    c.restore();
+  }
+
+  function drawHalos(c, w, h, now) {
+    state.halos = state.halos.filter(h => now - h.born < 900);
+    for (const halo of state.halos) {
+      const p = (now - halo.born) / 900;
+      const x = halo.xRatio * w;
+      const y = h * 0.58;
+      const r = 8 + p * 110;
+      const alpha = (1 - p) * 0.5;
+
+      const grad = c.createRadialGradient(x, y, Math.max(1, r * 0.2), x, y, r);
+      grad.addColorStop(0, `hsla(${halo.hue}, 95%, 68%, ${alpha * 0.42})`);
+      grad.addColorStop(1, `hsla(${halo.hue}, 95%, 60%, 0)`);
+      c.fillStyle = grad;
+      c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+
+      c.strokeStyle = `hsla(${halo.hue}, 95%, 72%, ${alpha})`;
+      c.lineWidth = 1.5;
+      c.beginPath(); c.arc(x, y, r * 0.72, 0, Math.PI * 2); c.stroke();
+    }
+  }
+
+  function drawSpectrum(c, w, h) {
+    const data = state.freqData;
+    const ctx = state.ctx;
+    const bars = 64;
+    const pad = 22;
+    const baseline = h - 30;
+    const maxH = h * 0.42;
+    const usable = w - pad * 2;
+    const gap = 3;
+    const barW = Math.max(2, usable / bars - gap);
+
+    const nyquist = ctx.sampleRate / 2;
+    const minF = 40;
+    const maxF = Math.min(12000, nyquist);
+    const binHz = ctx.sampleRate / analyserFftSize();
+
+    for (let i = 0; i < bars; i++) {
+      const t0 = i / bars;
+      const t1 = (i + 1) / bars;
+      const f0 = minF * Math.pow(maxF / minF, t0);
+      const f1 = minF * Math.pow(maxF / minF, t1);
+      const b0 = clamp(Math.floor(f0 / binHz), 0, data.length - 1);
+      const b1 = clamp(Math.ceil(f1 / binHz), b0, data.length - 1);
+
+      // 对真实频域数据分组取平均，避免单个 bin 造成剧烈跳动。
+      let sum = 0, count = 0;
+      for (let b = b0; b <= b1; b++) { sum += data[b]; count++; }
+      const value = count ? (sum / count) / 255 : 0;
+      const barH = Math.max(2, Math.pow(value, 1.15) * maxH);
+
+      const x = pad + i * (barW + gap);
+      const hue = 188 + (i / bars) * 150;
+      const grad = c.createLinearGradient(0, baseline - barH, 0, baseline);
+      grad.addColorStop(0, `hsla(${hue}, 95%, 70%, 0.96)`);
+      grad.addColorStop(1, `hsla(${hue}, 90%, 48%, 0.16)`);
+      c.fillStyle = grad;
+      c.fillRect(x, baseline - barH, barW, barH);
+    }
+  }
+
+  // fftSize 固定为 2048；单独封装以便阅读。
+  function analyserFftSize() { return 2048; }
+
+  function drawWaveform(c, w, h, now) {
+    const data = state.timeData;
+    const len = data.length;
+    const pad = 22;
+    const usable = w - pad * 2;
+    const center = h * 0.34;
+    const amp = h * 0.22;
+
+    // 真实时域波形折线
+    c.beginPath();
+    for (let i = 0; i < len; i += 2) {
+      const x = pad + (i / (len - 1)) * usable;
+      const y = center + ((data[i] - 128) / 128) * amp;
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.strokeStyle = `hsla(${state.activeHue}, 95%, 72%, 0.52)`;
+    c.lineWidth = 1.4;
+    c.stroke();
+
+    // 粒子沿真实波形分布：索引只做确定性漂移，纵坐标完全来自采样值。
+    const drift = (now * 0.000045) % 1;
+    for (const p of PARTICLES) {
+      const idx = Math.floor(((p.phase + drift) % 1) * (len - 1));
+      const x = pad + (idx / (len - 1)) * usable;
+      const y = center + ((data[idx] - 128) / 128) * amp;
+      const energy = Math.abs(data[idx] - 128) / 128;
+      const r = p.size + energy * 2.6;
+
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = `hsla(${(state.activeHue + p.phase * 70) % 360}, 95%, 74%, ${0.45 + energy * 0.5})`;
+      c.fill();
+    }
+  }
+
+  function render(now) {
+    requestAnimationFrame(render);
+    const { c, w, h } = view;
+    if (!w || !h) return;
+
+    c.clearRect(0, 0, w, h);
+    drawGrid(c, w, h);
+    drawHalos(c, w, h, now);
+
+    if (!state.ctx || !state.analyser) {
+      c.fillStyle = 'rgba(231,238,252,0.42)';
+      c.font = '13px -apple-system, "Microsoft YaHei", sans-serif';
+      c.textAlign = 'center';
+      c.fillText('点击琴键或按下电脑按键后，频谱与波形开始显示', w / 2, h * 0.6);
+      c.textAlign = 'left';
+      return;
+    }
+
+    // 关键：频域 / 时域数据均直接来自 AnalyserNode，无任何随机伪造。
+    state.analyser.getByteFrequencyData(state.freqData);
+    state.analyser.getByteTimeDomainData(state.timeData);
+
+    drawSpectrum(c, w, h);
+    drawWaveform(c, w, h, now);
+  }
+
+  /* =========================================================
+   * 7. 控件交互
+   * ========================================================= */
+  function bindRange(input, output, key, format, after) {
+    const apply = () => {
+      const v = parseFloat(input.value);
+      state[key] = v;
+      output.textContent = format(v);
+      if (after) after(v);
+    };
+    input.addEventListener('input', apply);
+    apply();
+  }
+
+  bindRange(els.attack, els.attackVal, 'attack', v => v.toFixed(3) + 's');
+  bindRange(els.decay, els.decayVal, 'decay', v => v.toFixed(2) + 's');
+  bindRange(els.sustain, els.sustainVal, 'sustain', v => Math.round(v * 100) + '%');
+  bindRange(els.release, els.releaseVal, 'release', v => v.toFixed(2) + 's');
+  bindRange(els.volume, els.volumeVal, 'volume', v => Math.round(v * 100) + '%', v => {
+    if (state.masterGain && state.ctx) {
+      state.masterGain.gain.setTargetAtTime(v, state.ctx.currentTime, 0.015);
+    }
+  });
+
+  els.waveGroup.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-wave]');
+    if (!btn) return;
+    state.wave = btn.dataset.wave;
+    els.waveGroup.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+    // 切换波形时同步已发声的音符，避免只对下一次触发生效。
+    for (const v of state.voices.values()) v.osc.type = state.wave;
+  });
+
+  els.reverbToggle.addEventListener('change', e => {
+    state.reverb = e.target.checked;
+    if (state.wetGain && state.ctx) {
+      state.wetGain.gain.setTargetAtTime(state.reverb ? 0.42 : 0, state.ctx.currentTime, 0.03);
+    }
+  });
+
+  els.scaleToggle.addEventListener('change', e => {
+    state.scaleLock = e.target.checked;
+    applyScaleVisual();
+    if (state.scaleLock) {
+      // 打开约束时，立即释放不在 C 大调内的音。
+      [...state.voices.entries()].forEach(([holder, v]) => {
+        if (!MAJOR_PCS.has(pcOf(v.midi))) noteOff(holder);
+      });
+    }
+  });
+
+  function changeOctave(delta) {
+    const next = clamp(state.octave + delta, -2, 2);
+    if (next === state.octave) return;
+    stopDemo();
+    releaseAll();
+    state.octave = next;
+    state.baseMidi = 60 + next * 12;
+    els.octLabel.textContent = 'C' + (Math.floor(state.baseMidi / 12) - 1);
+    els.octDown.disabled = next === -2;
+    els.octUp.disabled = next === 2;
+    buildKeyboard();
+  }
+
+  els.octDown.addEventListener('click', () => changeOctave(-1));
+  els.octUp.addEventListener('click', () => changeOctave(1));
+
+  /* =========================================================
+   * 8. 示范旋律
+   * ========================================================= */
+  function stopDemo() {
+    demoTimersClear();
+    state.demoVoices.forEach(noteOff);
+    state.demoVoices.clear();
+    state.demoRunning = false;
+    state.activeDemoBtn = null;
+    els.demoBtn.textContent = '播放示范';
+    els.demoBtn.classList.remove('playing');
+    els.demo2Btn.textContent = '示范 2';
+    els.demo2Btn.classList.remove('playing');
+  }
+
+  function demoTimersClear() {
+    state.demoTimers.forEach(clearTimeout);
+    state.demoTimers.length = 0;
+  }
+
+  function playDemo(melody, btn) {
+    ensureAudio();
+    if (!state.ctx) return;
+
+    stopDemo();
+    state.demoRunning = true;
+    state.activeDemoBtn = btn;
+    btn.textContent = btn === els.demo2Btn ? '停止 2' : '停止示范';
+    btn.classList.add('playing');
+
+    let t = 0;
+    melody.forEach((step, i) => {
+      const holder = `demo:${i}`;
+      const startTimer = setTimeout(() => {
+        if (!state.demoRunning) return;
+        if (noteOn(state.baseMidi + step[0], holder)) state.demoVoices.add(holder);
+
+        const offTimer = setTimeout(() => {
+          noteOff(holder);
+          state.demoVoices.delete(holder);
+        }, step[1] * 1000 * 0.92);
+        state.demoTimers.push(offTimer);
+      }, t * 1000);
+      state.demoTimers.push(startTimer);
+      t += step[1];
+    });
+
+    const endTimer = setTimeout(() => stopDemo(), (t + 0.25) * 1000);
+    state.demoTimers.push(endTimer);
+  }
+
+  function toggleDemo(melody, btn) {
+    // 再点同一个按钮 = 停止；点另一个 = 直接切歌。
+    if (state.demoRunning && state.activeDemoBtn === btn) stopDemo();
+    else playDemo(melody, btn);
+  }
+
+  els.demoBtn.addEventListener('click', () => toggleDemo(DEMO, els.demoBtn));
+  els.demo2Btn.addEventListener('click', () => toggleDemo(DEMO2, els.demo2Btn));
+
+  /* =========================================================
+   * 9. 电脑键盘事件
+   * ========================================================= */
+  const keyToIndex = new Map(KEY_MAP.map((k, i) => [k, i]));
+
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    if (e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      if (state.demoRunning) stopDemo(); else playDemo(DEMO, els.demoBtn);
+      return;
+    }
+
+    const k = e.key.toLowerCase();
+    if (!keyToIndex.has(k)) return;
+    e.preventDefault();
+    ensureAudio(); // 键盘手势同样可以合法激活 AudioContext
+    noteOn(state.baseMidi + keyToIndex.get(k), `kb:${k}`);
+  });
+
+  window.addEventListener('keyup', e => {
+    const k = e.key.toLowerCase();
+    if (keyToIndex.has(k)) noteOff(`kb:${k}`);
+  });
+
+  window.addEventListener('blur', () => {
+    // 窗口失焦时释放所有音，避免按键卡住。
+    [...state.voices.keys()].filter(h => h.startsWith('kb:') || h.startsWith('ptr:')).forEach(noteOff);
+  });
+
+  /* =========================================================
+   * 10. 初始化
+   * ========================================================= */
+  setAccent(hueForMidi(state.baseMidi));
+  buildKeyboard();
+  resizeCanvas();
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(resizeCanvas).observe(els.visual);
+  } else {
+    window.addEventListener('resize', resizeCanvas);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
